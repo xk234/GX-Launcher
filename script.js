@@ -345,16 +345,17 @@ async function playGame() {
     // every time, regardless of anything else.
     const method = getEffectiveLaunchMethod();
 
-    setStatus('CHECKING SOURCE...');
-    const absUrl = await resolveGameUrl(_selectedVersion);
-    // FixedNOA is a launcher in its own right. Keep its original origin and
-    // document context instead of fetching it into a Blob/About:Blank wrapper.
+    // Open standalone launchers synchronously from the click handler so popup
+    // blockers do not mistake the launch for an unsolicited window.
     if (_selectedExternalKind === 'launcher') {
-        const win = window.open(absUrl, '_blank');
+        const win = window.open(_selectedVersion, '_blank');
         if (!win) showToast('Popup blocked — allow popups for this site.', true);
         else setStatus('LAUNCHER OPENED');
         return;
     }
+
+    setStatus('CHECKING SOURCE...');
+    const absUrl = await resolveGameUrl(_selectedVersion);
     const popupFeatures = 'width=1280,height=720,toolbar=0,menubar=0,location=0,status=0';
     const wispOn = isWispEnabled();
 
@@ -647,7 +648,7 @@ async function fetchLaunchHtml(url) {
         return html.replace(/(<head[^>]*>)/i, '$1\n' + baseTag);
     }
     if (/<html[\s>]/i.test(html)) {
-        return html.replace(/(<html[^>]*>)/i, '$1\\n<head>' + baseTag + '</head>');
+        return html.replace(/(<html[^>]*>)/i, '$1\n<head>' + baseTag + '</head>');
     }
     return baseTag + html;
 }
