@@ -87,6 +87,7 @@ function toggleModMaker() {}
 
 // ===== VERSION SELECTOR =====
 let _selectedVersion = '';
+let _selectedExternalKind = null; // null = bundled client, client = external HTML client, launcher = standalone launcher
 
 function toggleVersionDropdown() {
     const dd  = document.getElementById('version-dropdown');
@@ -154,6 +155,7 @@ function getEffectiveLaunchMethod() {
 }
 
 function selectVersion(path, label, isWasm) {
+    _selectedExternalKind = null;
     _selectedVersion = path;
     const lbl = document.getElementById('version-label');
     if (lbl) lbl.textContent = label;
@@ -168,6 +170,25 @@ function selectVersion(path, label, isWasm) {
     const badge = document.getElementById('mode-badge-text');
     if (badge) badge.textContent = modeLabels[method] || method.toUpperCase();
     setStatus('VERSION: <span class="hl">' + label + '</span>');
+}
+
+// Select a standalone HTML client hosted outside the launcher's /game/ tree.
+function selectExternalClient(url, label, kind = 'client') {
+    _selectedVersion = url;
+    _selectedExternalKind = kind;
+    const lbl = document.getElementById('version-label');
+    if (lbl) lbl.textContent = label;
+    document.getElementById('version-dropdown')?.classList.remove('open');
+    document.getElementById('version-select')?.classList.remove('open');
+    const btn = document.getElementById('play-btn');
+    if (btn) btn.disabled = false;
+    document.querySelectorAll('.version-option').forEach(o => o.classList.remove('active-ver'));
+    if (event && event.currentTarget) event.currentTarget.classList.add('active-ver');
+    const badge = document.getElementById('mode-badge-text');
+    const method = getEffectiveLaunchMethod();
+    const modeLabels = { regular:'REGULAR', 'about-blank':'ABOUT:BLANK', 'data-uri':'DATA URI', blob:'BLOB URL', popup:'POPUP' };
+    if (badge) badge.textContent = kind === 'launcher' ? 'DIRECT LAUNCH' : (modeLabels[method] || method.toUpperCase());
+    setStatus((kind === 'launcher' ? 'LAUNCHER: ' : 'EXTERNAL CLIENT: ') + '<span class="hl">' + label + '</span>');
 }
 
 document.addEventListener('click', e => {
@@ -295,6 +316,8 @@ function gxBuildUrl(base, folder) {
 // mirrors only if that fails (e.g. on Cloudflare/Bitbucket where the big
 // game files were intentionally excluded from the deploy).
 async function resolveGameUrl(folder) {
+    // Absolute URLs identify standalone files hosted outside GX Launcher's game/ tree.
+    if (/^https?:\/\//i.test(folder)) return folder;
     const localUrl = new URL('game/' + folder.split('/').map(encodeURIComponent).join('/') + '/index.html', location.href).href;
     try {
         const res = await fetch(localUrl, { method: 'HEAD' });
@@ -324,6 +347,14 @@ async function playGame() {
 
     setStatus('CHECKING SOURCE...');
     const absUrl = await resolveGameUrl(_selectedVersion);
+    // FixedNOA is a launcher in its own right. Keep its original origin and
+    // document context instead of fetching it into a Blob/About:Blank wrapper.
+    if (_selectedExternalKind === 'launcher') {
+        const win = window.open(absUrl, '_blank');
+        if (!win) showToast('Popup blocked — allow popups for this site.', true);
+        else setStatus('LAUNCHER OPENED');
+        return;
+    }
     const popupFeatures = 'width=1280,height=720,toolbar=0,menubar=0,location=0,status=0';
     const wispOn = isWispEnabled();
 
@@ -341,7 +372,7 @@ async function playGame() {
 
     if (wispOn && method === 'popup') {
         setStatus('WISP: INJECTING...');
-        _fetchWithProgress(absUrl).then(html => injectWispIntoHtml(html)).then(html => injectServersIntoHtml(html)).then(html => {
+        fetchLaunchHtml(absUrl).then(html => injectWispIntoHtml(html)).then(html => injectServersIntoHtml(html)).then(html => {
             const blob = new Blob([html], { type: 'text/html' });
             const blobUrl = URL.createObjectURL(blob);
             const w = window.open(blobUrl, '_blank', popupFeatures);
@@ -365,7 +396,7 @@ async function playGame() {
         if (!w) showToast('Popup blocked — allow popups for this site.', true);
 
     } else if (method === 'about-blank') {
-        _fetchWithProgress(absUrl).then(html => {
+        fetchLaunchHtml(absUrl).then(html => {
             return wispOn ? injectWispIntoHtml(html) : html;
         }).then(html => {
             return injectServersIntoHtml(html);
@@ -382,7 +413,7 @@ async function playGame() {
             if (wispOn) {
                 showToast('WISP failed (' + err.message + ') — launching without WISP.', true);
                 setStatus('WISP ERROR — LAUNCHING WITHOUT WISP');
-                _fetchWithProgress(absUrl).then(html => injectServersIntoHtml(html)).then(html => {
+                fetchLaunchHtml(absUrl).then(html => injectServersIntoHtml(html)).then(html => {
                     const win = window.open('', '_blank');
                     if (!win) { showToast('Popup blocked.', true); return; }
                     win.document.open();
@@ -400,7 +431,7 @@ async function playGame() {
         });
 
     } else if (method === 'blob') {
-        _fetchWithProgress(absUrl).then(html => {
+        fetchLaunchHtml(absUrl).then(html => {
             return wispOn ? injectWispIntoHtml(html) : html;
         }).then(html => {
             return injectServersIntoHtml(html);
@@ -415,7 +446,7 @@ async function playGame() {
             if (wispOn) {
                 showToast('WISP failed (' + err.message + ') — launching without WISP.', true);
                 setStatus('WISP ERROR — LAUNCHING WITHOUT WISP');
-                _fetchWithProgress(absUrl).then(html => injectServersIntoHtml(html)).then(html => {
+                fetchLaunchHtml(absUrl).then(html => injectServersIntoHtml(html)).then(html => {
                     const blob = new Blob([html], { type: 'text/html' });
                     const blobUrl = URL.createObjectURL(blob);
                     window.open(blobUrl, '_blank');
@@ -433,8 +464,11 @@ async function playGame() {
     } else if (method === 'data-uri') {
         try {
             const folder  = _selectedVersion.split('/').map(encodeURIComponent).join('/');
-            const cdnBase = 'https://raw.githack.com/xXJ0NXx/GX-Launcher/main/' + folder + '/';
-            const gameUrl = cdnBase + 'index.html';
+            const isExternalClient = _selectedExternalKind === 'client';
+            const cdnBase = isExternalClient
+                ? new URL('.', _selectedVersion).href
+                : 'https://raw.githack.com/xXJ0NXx/GX-Launcher/main/' + folder + '/';
+            const gameUrl = isExternalClient ? _selectedVersion : cdnBase + 'index.html';
 
             const loaderHtml = `<!DOCTYPE html>
 <html><head>
@@ -600,6 +634,24 @@ function _fetchWithProgress(url) {
         });
     }).catch(err => { hideLoading(); throw err; });
 }
+
+// When an external client is rewritten into Blob/About:Blank, preserve the
+// source directory as its base so relative scripts, workers, WASM and assets
+// continue resolving against xk-mc.pages.dev rather than the launcher origin.
+async function fetchLaunchHtml(url) {
+    let html = await _fetchWithProgress(url);
+    if (_selectedExternalKind !== 'client') return html;
+    if (/<base\\b/i.test(html)) return html;
+    const baseTag = '<base href="' + new URL('.', url).href.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '">';
+    if (/<head[\\s>]/i.test(html)) {
+        return html.replace(/(<head[^>]*>)/i, '$1\\n' + baseTag);
+    }
+    if (/<html[\\s>]/i.test(html)) {
+        return html.replace(/(<html[^>]*>)/i, '$1\\n<head>' + baseTag + '</head>');
+    }
+    return baseTag + html;
+}
+
 
 // ===== NAVIGATION HELPERS =====
 function redirectToNews()         { window.location.href = 'news.html'; }
