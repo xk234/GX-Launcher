@@ -641,12 +641,12 @@ function _fetchWithProgress(url) {
 async function fetchLaunchHtml(url) {
     let html = await _fetchWithProgress(url);
     if (_selectedExternalKind !== 'client') return html;
-    if (/<base\\b/i.test(html)) return html;
+    if (/<base\b/i.test(html)) return html;
     const baseTag = '<base href="' + new URL('.', url).href.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '">';
-    if (/<head[\\s>]/i.test(html)) {
-        return html.replace(/(<head[^>]*>)/i, '$1\\n' + baseTag);
+    if (/<head[\s>]/i.test(html)) {
+        return html.replace(/(<head[^>]*>)/i, '$1\n' + baseTag);
     }
-    if (/<html[\\s>]/i.test(html)) {
+    if (/<html[\s>]/i.test(html)) {
         return html.replace(/(<html[^>]*>)/i, '$1\\n<head>' + baseTag + '</head>');
     }
     return baseTag + html;
