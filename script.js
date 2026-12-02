@@ -173,7 +173,7 @@ function selectVersion(path, label, isWasm) {
 }
 
 // Select a standalone HTML client hosted outside the launcher's /game/ tree.
-function selectExternalClient(url, label, kind = 'client') {
+function selectExternalClient(url, label, kind = 'direct') {
     _selectedVersion = url;
     _selectedExternalKind = kind;
     const lbl = document.getElementById('version-label');
@@ -187,7 +187,7 @@ function selectExternalClient(url, label, kind = 'client') {
     const badge = document.getElementById('mode-badge-text');
     const method = getEffectiveLaunchMethod();
     const modeLabels = { regular:'REGULAR', 'about-blank':'ABOUT:BLANK', 'data-uri':'DATA URI', blob:'BLOB URL', popup:'POPUP' };
-    if (badge) badge.textContent = kind === 'launcher' ? 'DIRECT LAUNCH' : (modeLabels[method] || method.toUpperCase());
+    if (badge) badge.textContent = kind === 'launcher' ? 'LAUNCHER' : (kind === 'direct' ? 'NATIVE ORIGIN' : (modeLabels[method] || method.toUpperCase()));
     setStatus((kind === 'launcher' ? 'LAUNCHER: ' : 'EXTERNAL CLIENT: ') + '<span class="hl">' + label + '</span>');
 }
 
@@ -347,10 +347,10 @@ async function playGame() {
 
     // Open standalone launchers synchronously from the click handler so popup
     // blockers do not mistake the launch for an unsolicited window.
-    if (_selectedExternalKind === 'launcher') {
+    if (_selectedExternalKind === 'direct' || _selectedExternalKind === 'launcher') {
         const win = window.open(_selectedVersion, '_blank');
         if (!win) showToast('Popup blocked — allow popups for this site.', true);
-        else setStatus('LAUNCHER OPENED');
+        else setStatus(_selectedExternalKind === 'launcher' ? 'LAUNCHER OPENED' : 'CLIENT OPENED IN NATIVE ORIGIN MODE');
         return;
     }
 
